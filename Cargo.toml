@@ -1,0 +1,12 @@
+[package]
+name = "AnthoniteSings"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+dotenvy = "0.15.7"
+reqwest = "0.12"
+serenity = "0.12.5"
+songbird = { version = "0.6.1", features = ["builtin-queue"] }
+tokio = { version = "1.55.0", features = ["full"] }
+symphonia = { version = "0.5", features = ["all"] }
