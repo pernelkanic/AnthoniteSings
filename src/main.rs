@@ -1,19 +1,42 @@
-use std::env;
+use std::{
+    collections::{HashMap, VecDeque},
+    env,
+    sync::Arc,
+};
 
 use serenity::{
     Client,
-    all::{Context, EventHandler, GatewayIntents, model::channel::Message},
+    all::{Context, EventHandler, GatewayIntents, GuildId, model::channel::Message},
     async_trait,
+    futures::lock::Mutex,
 };
-use songbird::events::{Event, EventContext, EventHandler as VoiceEventHandler, TrackEvent};
 use songbird::{
     SerenityInit,
     input::{Compose, YoutubeDl},
 };
-struct Handler;
+use songbird::{
+    Songbird,
+    events::{Event, EventContext, EventHandler as VoiceEventHandler, TrackEvent},
+};
 
+type GuildQueues = Arc<Mutex<HashMap<GuildId, VecDeque<String>>>>;
+struct Handler {
+    guildQueues: GuildQueues,
+}
+struct NextTrackHandler {
+    guildId: GuildId,
+    manager: Arc<Songbird>,
+    queues: GuildQueues,
+}
 struct TrackErrorNotifier;
 
+#[async_trait]
+impl VoiceEventHandler for NextTrackHandler {
+    async fn act(&self, ctx: &EventContext<'_>) -> Option<Event> {
+        play_next(self.guildId, self.manager.clone(), self.queues.clone()).await;
+        None;
+    }
+}
 #[async_trait]
 impl VoiceEventHandler for TrackErrorNotifier {
     async fn act(&self, ctx: &EventContext<'_>) -> Option<Event> {
@@ -72,59 +95,37 @@ impl Handler {
                 .await;
             return;
         };
-        let http_client = reqwest::Client::new();
-        let song_name = msg
-            .content
-            .strip_prefix("!play")
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if song_name.is_empty() {
-            let _ = msg
-                .channel_id
-                .say(&ctx.http, "Please provide a song name or link!")
-                .await;
+    }
+    async fn play_next(guild_id: GuildId, manager: Arc<Songbird>, queues: GuildQueues) {
+        let Some(handler_lock) = manager.get(guild_id) else {
             return;
-        }
-        let (source, reply_text) =
-            if song_name.starts_with("http://") || song_name.starts_with("https://") {
-                let mut yt = YoutubeDl::new(http_client, song_name);
-                let reply = match yt.aux_metadata().await {
-                    Ok(meta) => {
-                        let title = meta.title.unwrap_or_else(|| "Unknown Title".to_string());
-                        let url = meta.source_url.unwrap_or_default();
-                        format!("Added **[{}]({})** to queue!", title, url)
-                    }
-                    Err(_) => "Added song to queue!".to_string(),
-                };
-                (yt, reply)
-            } else {
-                let mut search_req = YoutubeDl::new_search(http_client.clone(), song_name);
-                let first_result = search_req
-                    .search(Some(1))
-                    .await
-                    .ok()
-                    .and_then(|mut results| results.next());
-
-                if let Some(meta) = first_result {
-                    let title = meta.title.unwrap_or_else(|| "Unknown Title".to_string());
-                    let url = meta.source_url.unwrap_or_default();
-                    let reply = format!("Added **[{}]({})** to queue!", title, url);
-
-                    (YoutubeDl::new(http_client, url), reply)
-                } else {
-                    let _ = msg.reply(&ctx.http, "No matching songs found!").await;
-                    return;
-                }
-            };
+        };
 
         {
-            let mut handler = handler_lock.lock().await;
-            handler.add_global_event(TrackEvent::Error.into(), TrackErrorNotifier);
-            handler.enqueue_input(source.into()).await;
+            let handler = handler_lock.lock().await;
+            if !handler.queue().is_empty() {
+                return;
+            }
         }
 
-        let _ = msg.reply(&ctx.http, reply_text).await;
+        let next_song = {
+            let mut map = queues.lock().await;
+            map.get_mut(&guild_id).and_then(|v| v.pop_front())
+        };
+
+        let Some(song_name) = next_song else {
+            return;
+        };
+
+        let http_client = reqwest::Client::new();
+        let source = if song_name.starts_with("http://") || song_name.starts_with("https://") {
+            YoutubeDl::new(http_client, song_name)
+        } else {
+            YoutubeDl::new_search(http_client, song_name)
+        };
+
+        let mut handler = handler_lock.lock().await;
+        handler.enqueue_input(source.into()).await;
     }
     pub async fn skip(&self, ctx: &Context, msg: &Message) {
         let Some(guild_id) = msg.guild_id else {
