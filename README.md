@@ -1,12 +1,1 @@
-# AnthoniteSings
-# AnthoniteSings
-# AnthoniteSings
-# AnthoniteSings
-# AnthoniteSings
-# AnthoniteSings
-# AnthoniteSings
-# AnthoniteSings
-# AnthoniteSings
-# AnthoniteSings
-# AnthoniteSings
-# AnthoniteSings
+Just another music bot
