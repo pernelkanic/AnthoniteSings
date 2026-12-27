@@ -145,7 +145,7 @@ impl Handler {
         let _ = track_handle.add_event(
             Track(TrackEvent::End),
             NextTrackHandler {
-                guild_id: guild_id,
+                guild_id,
                 manager: manager.clone(),
                 queues: queues.clone(),
             },
@@ -181,10 +181,7 @@ impl Handler {
             let queue = handler.queue();
             queue.stop();
             const CONTENT: &'static str = "The song has been stopped";
-            let _ = msg
-                .channel_id
-                .say(&ctx.http, CONTENT)
-                .await;
+            let _ = msg.channel_id.say(&ctx.http, CONTENT).await;
         } else {
             const CONTENT: &'static str = "Not in voice channel";
             let _ = msg.channel_id.say(&ctx.http, CONTENT).await;
