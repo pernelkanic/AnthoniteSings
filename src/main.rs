@@ -6,11 +6,17 @@ use std::{
 
 use serenity::{
     Client,
-    all::{Context, EventHandler, GatewayIntents, GuildId, model::channel::Message},
+    all::{
+        ChannelId, Context, EventHandler, GatewayIntents, GuildId, Http, model::channel::Message,
+    },
     async_trait,
     futures::lock::Mutex,
 };
-use songbird::{Event::Track, SerenityInit, input::YoutubeDl};
+use songbird::{
+    Event::Track,
+    SerenityInit,
+    input::{Compose, YoutubeDl},
+};
 use songbird::{
     Songbird,
     events::{Event, EventContext, EventHandler as VoiceEventHandler, TrackEvent},
@@ -22,6 +28,8 @@ struct Handler {
 }
 struct NextTrackHandler {
     guild_id: GuildId,
+    channel_id: ChannelId,
+    http: Arc<Http>,
     manager: Arc<Songbird>,
     queues: GuildQueues,
 }
@@ -29,7 +37,14 @@ struct NextTrackHandler {
 #[async_trait]
 impl VoiceEventHandler for NextTrackHandler {
     async fn act(&self, ctx: &EventContext<'_>) -> Option<Event> {
-        Handler::play_next(self.guild_id, self.manager.clone(), self.queues.clone()).await;
+        Handler::play_next(
+            self.guild_id,
+            self.channel_id,
+            self.http.clone(),
+            self.manager.clone(),
+            self.queues.clone(),
+        )
+        .await;
         None
     }
 }
@@ -104,7 +119,14 @@ impl Handler {
             let _ = msg
                 .reply(&ctx.http, format!("Playing: **{song_name}**"))
                 .await;
-            Self::play_next(guild_id, manager, self.guild_queues.clone()).await;
+            Self::play_next(
+                guild_id,
+                msg.channel_id,
+                ctx.http.clone(),
+                manager,
+                self.guild_queues.clone(),
+            )
+            .await;
         } else {
             let _ = msg
                 .reply(&ctx.http, format!("Added to queue: **{song_name}**"))
@@ -112,7 +134,13 @@ impl Handler {
         }
     }
 
-    pub async fn play_next(guild_id: GuildId, manager: Arc<Songbird>, queues: GuildQueues) {
+    pub async fn play_next(
+        guild_id: GuildId,
+        channel_id: ChannelId,
+        http: Arc<Http>,
+        manager: Arc<Songbird>,
+        queues: GuildQueues,
+    ) {
         let Some(handler_lock) = manager.get(guild_id) else {
             return;
         };
@@ -134,18 +162,26 @@ impl Handler {
         };
 
         let http_client = reqwest::Client::new();
-        let source = if song_name.starts_with("http://") || song_name.starts_with("https://") {
-            YoutubeDl::new(http_client, song_name)
+        let mut source = if song_name.starts_with("http://") || song_name.starts_with("https://") {
+            YoutubeDl::new(http_client.clone(), song_name)
         } else {
-            YoutubeDl::new_search(http_client, song_name)
+            YoutubeDl::new_search(http_client.clone(), song_name)
         };
-
+        if let Ok(meta) = source.aux_metadata().await {
+            let title = meta.title.as_deref().unwrap_or("Unknown Title");
+            let url = meta.source_url.as_deref().unwrap_or("");
+            let _ = channel_id
+                .say(&http, format!("Now playing: **{title}**\n{url}"))
+                .await;
+        }
         let mut handler = handler_lock.lock().await;
         let track_handle = handler.enqueue_input(source.into()).await;
         let _ = track_handle.add_event(
             Track(TrackEvent::End),
             NextTrackHandler {
                 guild_id,
+                channel_id,
+                http,
                 manager: manager.clone(),
                 queues: queues.clone(),
             },
