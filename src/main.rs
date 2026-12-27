@@ -36,7 +36,7 @@ struct NextTrackHandler {
 
 #[async_trait]
 impl VoiceEventHandler for NextTrackHandler {
-    async fn act(&self, ctx: &EventContext<'_>) -> Option<Event> {
+    async fn act(&self, _ctx: &EventContext<'_>) -> Option<Event> {
         Handler::play_next(
             self.guild_id,
             self.channel_id,
